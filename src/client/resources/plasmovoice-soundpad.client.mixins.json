@@ -1,0 +1,16 @@
+{
+  "required": true,
+  "package": "com.stickbuug.pvsoundpad.client.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ExampleClientMixin",
+    "VoiceActivationMixin",
+    "VoiceHudMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "overwrites": {
+    "requireAnnotations": true
+  }
+}

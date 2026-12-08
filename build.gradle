@@ -1,0 +1,92 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'maven-publish'
+}
+
+version = project.version
+group = project.group
+
+base {
+	archivesName = "plasmovoice-soundpad"
+}
+
+repositories {
+	mavenCentral()
+	maven {
+		name = "PlasmoVerse Releases"
+		url = "https://repo.plasmoverse.com/releases"
+	}
+	maven {
+		name = "PlasmoVerse Snapshots"
+		url = "https://repo.plasmoverse.com/snapshots"
+	}
+}
+
+loom {
+	splitEnvironmentSourceSets()
+
+	mods {
+		"plasmovoice-soundpad" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+dependencies {
+	// Minecraft
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+
+	// Fabric Loader
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+
+	// Fabric API
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+
+	// Plasmo Voice Client API
+	clientCompileOnly("su.plo.voice.api:client:2.2.0-beta.2")
+
+
+	include implementation("com.googlecode.soundlibs:mp3spi:1.9.5-1")
+	include implementation("com.googlecode.soundlibs:vorbisspi:1.0.3-1")
+	include implementation("com.googlecode.soundlibs:tritonus-share:0.3.7-2")
+	include implementation("com.googlecode.soundlibs:jlayer:1.0.1-1")
+	include implementation("com.googlecode.soundlibs:jorbis:0.0.17-1")
+}
+
+processResources {
+	def version = project.version
+	inputs.property "version", version
+
+	filesMatching("fabric.mod.json") {
+		expand "version": version
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+}
+
+java {
+	withSourcesJar()
+
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar {
+	def projectName = project.name
+	inputs.property "projectName", projectName
+
+	from("LICENSE") {
+		rename { "${it}_$projectName" }
+	}
+}
+
+publishing {
+	publications {
+		create("mavenJava", MavenPublication) {
+			from components.java
+		}
+	}
+}
