@@ -22,6 +22,24 @@ public class SoundpadScreen extends Screen {
     private boolean conversionStarted, settingsOpen, creatingGroup;
     private volatile boolean conversionRunning;
     private File contextFile;
+    private String contextGroup;
+    private final java.util.Set<String> pinnedGroups = new java.util.HashSet<>();
+    private java.util.List<String> orderedGroups() {
+        var names = new java.util.ArrayList<>(groups.keySet());
+        names.sort(java.util.Comparator.comparing((String name) -> !pinnedGroups.contains(name)));
+        return names;
+    }
+    private File pinsFile() { return new File(soundsDir.getParentFile(), "pinned-groups.json"); }
+    private void loadPins() {
+        try (var reader = java.nio.file.Files.newBufferedReader(pinsFile().toPath())) {
+            for (var entry : com.google.gson.JsonParser.parseReader(reader).getAsJsonArray()) pinnedGroups.add(entry.getAsString());
+        } catch (java.nio.file.NoSuchFileException ignored) { } catch (Exception e) { statusMessage=tr("Could not load pins", "Не удалось загрузить закрепления"); }
+    }
+    private void savePins() {
+        try { java.nio.file.Files.createDirectories(pinsFile().toPath().getParent());
+            try (var writer=java.nio.file.Files.newBufferedWriter(pinsFile().toPath())) { new com.google.gson.Gson().toJson(pinnedGroups,writer); }
+        } catch (Exception e) { statusMessage=tr("Could not save pins", "Не удалось сохранить закрепления"); }
+    }
     private File actionFile;
     private String dialog = "", waitingForKey;
     private int contextX, contextY;
@@ -77,7 +95,7 @@ public class SoundpadScreen extends Screen {
     private static final int BUTTON = 0xFF303743, HOVER = 0xFF465265;
     private final SoundpadAudioPlayer player = SoundpadAddon.getAudioPlayer();
 
-    public SoundpadScreen(File soundsDir) { super(Component.literal("PlasmoVoice SoundPad")); this.soundsDir = soundsDir; loadGroups(); loadColors(); loadLanguage(); loadRepeat(); }
+    public SoundpadScreen(File soundsDir) { super(Component.literal("PlasmoVoice SoundPad")); this.soundsDir = soundsDir; loadGroups(); loadColors(); loadLanguage(); loadRepeat(); loadPins(); }
 
     @Override protected void init() {
         super.init(); clearWidgets(); soundsDir.mkdirs();
@@ -117,10 +135,10 @@ public class SoundpadScreen extends Screen {
         int top = panelY + 56, bottom = panelY + panelHeight - 84;
         addRenderableWidget(new FlatButton(panelX + 5, top, sidebar - 10, 18, tr("ALL TRACKS", "ВСЕ ТРЕКИ"), () -> { selectedGroup = "ALL TRACKS"; page=0; rebuildWidgets(); }));
         int groupY = top + 22;
-        for (String group : groups.keySet()) {
+        for (String group : orderedGroups()) {
             if (groupY + 40 > bottom) break;
             String name = group;
-            addRenderableWidget(new FlatButton(panelX+5, groupY, sidebar-10, 18, fitText(name, sidebar-16), () -> { selectedGroup=name; page=0; rebuildWidgets(); }));
+            addRenderableWidget(new GroupButton(panelX+5, groupY, sidebar-10, name));
             groupY += 22;
         }
         if (creatingGroup) {
@@ -157,6 +175,7 @@ public class SoundpadScreen extends Screen {
         if (contextFile != null && !settingsOpen) {
             for (var child : children()) if (child instanceof AbstractWidget widget) widget.active = false;
             int x = contextX, y = contextY;
+            addRenderableWidget(new ContextBackground(x-3, y-3, 146, 124));
             addRenderableWidget(new FlatButton(x,y,140,18,confirmDelete ? tr("Confirm deletion", "Подтвердить удаление") : tr("×  Delete...", "×  Удалить..."), () -> {
                 if (!confirmDelete) { confirmDelete = true; rebuildWidgets(); return; }
                 if (contextFile.delete()) { for (var set : groups.values()) set.remove(contextFile.getName()); saveGroups(); colors.remove(contextFile.getName()); saveColors(); if (player.isLooping(contextFile.getName())) { player.toggleLoop(contextFile.getName()); saveRepeat(); } statusMessage=tr("Deleted", "Удалено"); }
@@ -168,6 +187,22 @@ public class SoundpadScreen extends Screen {
             addRenderableWidget(new FlatButton(x,y+60,140,18,tr("⚡  Set action", "⚡  Действие"), () -> { actionFile=contextFile; contextFile=null; dialog="actions"; rebuildWidgets(); }));
             addRenderableWidget(new FlatButton(x,y+80,140,18,tr("↻  Repeat", "↻  Повтор") + (player.isLooping(contextFile.getName()) ? " [ON]" : " [OFF]"), () -> { player.toggleLoop(contextFile.getName()); saveRepeat(); contextFile=null; rebuildWidgets(); }));
             addRenderableWidget(new FlatButton(x,y+100,140,18,tr("Close", "Закрыть"), () -> { contextFile=null; confirmDelete=false; rebuildWidgets(); }));
+        }
+        if (contextGroup != null && !settingsOpen) {
+            for (var child : children()) if (child instanceof AbstractWidget widget) widget.active = false;
+            int x=contextX, y=contextY;
+            addRenderableWidget(new ContextBackground(x-3,y-3,146,64));
+            addRenderableWidget(new FlatButton(x,y,140,18,pinnedGroups.contains(contextGroup) ? tr("Unpin", "Открепить") : tr("Pin", "Закрепить"), () -> {
+                if (!pinnedGroups.remove(contextGroup)) pinnedGroups.add(contextGroup);
+                savePins(); contextGroup=null; rebuildWidgets();
+            }));
+            addRenderableWidget(new FlatButton(x,y+20,140,18,confirmDelete ? tr("Confirm deletion", "Подтвердить удаление") : tr("Delete group...", "Удалить группу..."), () -> {
+                if (!confirmDelete) { confirmDelete=true; rebuildWidgets(); return; }
+                groups.remove(contextGroup); pinnedGroups.remove(contextGroup); saveGroups(); savePins();
+                if (selectedGroup.equals(contextGroup)) selectedGroup="ALL TRACKS";
+                statusMessage=tr("Group deleted", "Группа удалена"); contextGroup=null; confirmDelete=false; page=0; rebuildWidgets();
+            }));
+            addRenderableWidget(new FlatButton(x,y+40,140,18,tr("Close", "Закрыть"), () -> { contextGroup=null; confirmDelete=false; rebuildWidgets(); }));
         }
         if (settingsOpen) {
             for (var child : children()) if (child instanceof AbstractWidget widget) widget.active = false;
@@ -242,6 +277,10 @@ public class SoundpadScreen extends Screen {
         if (!player.getOutputError().isEmpty()) info = player.getOutputError();
         g.text(font, fitText(info, panelWidth - 30), panelX+15, panelY+panelHeight-55, 0xFFABB5C9);
         super.extractRenderState(g, mx, my, delta);
+        if (settingsOpen) {
+            int ox=panelX+panelWidth/2-120, oy=panelY+panelHeight/2-80;
+            g.text(font, tr("Settings", "Настройки"), ox+10, oy+13, 0xFFF2F3F8);
+        }
         if (dialog.equals("actions") && actionFile != null && waitingForKey == null) {
             int ox=panelX+panelWidth/2-120, oy=panelY+panelHeight/2-70;
             g.text(font, fitText(actionFile.getName(),190), ox+10,oy+9,0xFFF2F3F8);
@@ -256,17 +295,25 @@ public class SoundpadScreen extends Screen {
     }
     @Override public boolean mouseClicked(MouseButtonEvent e, boolean doubleClick) {
         if (!settingsOpen && dialog.isEmpty() && waitingForKey == null) {
-            if (contextFile != null) {
+            if (contextFile != null || contextGroup != null) {
+                int menuHeight = contextGroup != null ? 58 : 118;
                 boolean insideMenu = e.x() >= contextX && e.x() < contextX + 140
-                        && e.y() >= contextY && e.y() < contextY + 118;
+                        && e.y() >= contextY && e.y() < contextY + menuHeight;
                 if (insideMenu) return super.mouseClicked(e, doubleClick);
                 contextFile = null;
+                contextGroup = null;
                 confirmDelete = false;
                 rebuildWidgets();
                 if (e.button() != org.lwjgl.sdl.SDLMouse.SDL_BUTTON_RIGHT) return true;
             }
             if (e.button() == org.lwjgl.sdl.SDLMouse.SDL_BUTTON_RIGHT) {
                 for (var child : children()) {
+                    if (child instanceof GroupButton group && group.isMouseOver(e.x(), e.y())) {
+                        contextGroup=group.name;
+                        contextX=Math.max(panelX,Math.min((int)e.x(),panelX+panelWidth-140));
+                        contextY=Math.max(panelY,Math.min((int)e.y(),panelY+panelHeight-58));
+                        confirmDelete=false; rebuildWidgets(); return true;
+                    }
                     if (child instanceof TrackButton track && track.isMouseOver(e.x(), e.y())) {
                         contextFile = track.file;
                         contextX = Math.max(panelX, Math.min((int) e.x(), panelX + panelWidth - 140));
@@ -302,6 +349,21 @@ public class SoundpadScreen extends Screen {
         @Override public void onClick(MouseButtonEvent event, boolean doubleClick) { action.run(); }
         @Override protected void updateWidgetNarration(NarrationElementOutput output) { defaultButtonNarrationText(output); }
     }
+    private class ContextBackground extends AbstractWidget {
+        ContextBackground(int x,int y,int w,int h) { super(x,y,w,h,Component.empty()); active=false; }
+        @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g,int x,int y,float delta) {
+            g.fill(getX(),getY(),getRight(),getBottom(),0xFF151A22);
+            g.fill(getX(),getY(),getRight(),getY()+1,0xFF58A6FF);
+        }
+        @Override protected void updateWidgetNarration(NarrationElementOutput output) {}
+    }
+    private class GroupButton extends FlatButton {
+        private final String name;
+        GroupButton(int x,int y,int width,String name) {
+            super(x,y,width,18,fitText((pinnedGroups.contains(name) ? "★ " : "") + name,width-6), () -> { selectedGroup=name; page=0; rebuildWidgets(); });
+            this.name=name;
+        }
+    }
     private class TrackButton extends FlatButton {
         private final File file; private boolean dragged;
         TrackButton(int x,int y,int w,File file) { super(x,y,w,19,fitText("♪  " + file.getName(),w-12), () -> {}); this.file=file; }
@@ -310,7 +372,7 @@ public class SoundpadScreen extends Screen {
         @Override public void onRelease(MouseButtonEvent e) {
             if (dragged) {
                 int sidebar = Math.max(74, panelWidth*17/100), y=panelY+56+22;
-                for (String name : groups.keySet()) {
+                for (String name : orderedGroups()) {
                     if (e.x() >= panelX+5 && e.x() < panelX+sidebar-5 && e.y() >= y && e.y() < y+18) {
                         groups.get(name).add(file.getName()); saveGroups(); statusMessage=tr("Added to ", "Добавлено в ") + name; rebuildWidgets(); return;
                     }
