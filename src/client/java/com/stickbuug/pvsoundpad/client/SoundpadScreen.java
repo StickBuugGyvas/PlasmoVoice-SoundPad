@@ -15,12 +15,31 @@ import java.util.Locale;
 
 public class SoundpadScreen extends Screen {
     private final File soundsDir;
+    private boolean russian;
+    private String tr(String en, String ru) { return russian ? ru : en; }
+    private void saveLanguage() { try { java.nio.file.Files.writeString(new File(soundsDir.getParentFile(), "language.txt").toPath(), russian ? "ru" : "en"); } catch (Exception ignored) {} }
+    private void loadLanguage() { try { russian = java.nio.file.Files.readString(new File(soundsDir.getParentFile(), "language.txt").toPath()).trim().equals("ru"); } catch (Exception ignored) {} }
     private boolean conversionStarted, settingsOpen, creatingGroup;
+    private volatile boolean conversionRunning;
     private File contextFile;
     private File actionFile;
     private String dialog = "", waitingForKey;
     private int contextX, contextY;
     private boolean confirmDelete;
+    private File loopFile() { return new File(soundsDir.getParentFile(), "repeat.json"); }
+    private void loadRepeat() {
+        try (var r = java.nio.file.Files.newBufferedReader(loopFile().toPath())) {
+            var data = com.google.gson.JsonParser.parseReader(r).getAsJsonArray();
+            var names = new java.util.HashSet<String>();
+            for (var item : data) names.add(item.getAsString());
+            player.setLoopTracks(names);
+        } catch (java.nio.file.NoSuchFileException ignored) {} catch (Exception e) { statusMessage = tr("Could not load repeats", "Не удалось загрузить повторы"); }
+    }
+    private void saveRepeat() {
+        try { java.nio.file.Files.createDirectories(loopFile().toPath().getParent());
+            try (var w = java.nio.file.Files.newBufferedWriter(loopFile().toPath())) { new com.google.gson.Gson().toJson(player.getLoopTracks(), w); }
+        } catch (Exception e) { statusMessage = tr("Could not save repeats", "Не удалось сохранить повторы"); }
+    }
     private final java.util.Map<String, Integer> colors = new java.util.HashMap<>();
     private File colorFile() { return new File(soundsDir.getParentFile(), "colors.json"); }
     private void loadColors() {
@@ -55,21 +74,22 @@ public class SoundpadScreen extends Screen {
     }
     private String statusMessage = "";
     private int panelX, panelY, panelWidth, panelHeight, page;
-    private static final int BUTTON = 0xFF313955, HOVER = 0xFF485577;
+    private static final int BUTTON = 0xFF303743, HOVER = 0xFF465265;
     private final SoundpadAudioPlayer player = SoundpadAddon.getAudioPlayer();
 
-    public SoundpadScreen(File soundsDir) { super(Component.literal("PlasmoVoice SoundPad")); this.soundsDir = soundsDir; loadGroups(); loadColors(); }
+    public SoundpadScreen(File soundsDir) { super(Component.literal("PlasmoVoice SoundPad")); this.soundsDir = soundsDir; loadGroups(); loadColors(); loadLanguage(); loadRepeat(); }
 
     @Override protected void init() {
         super.init(); clearWidgets(); soundsDir.mkdirs();
-        if (!conversionStarted) {
+        if (!conversionStarted && !conversionRunning) {
             conversionStarted = true;
+            conversionRunning = true;
             Thread converter = new Thread(() -> {
                 File[] inputs = soundsDir.listFiles((dir, name) -> {
                     String lower = name.toLowerCase(Locale.ROOT);
                     return lower.endsWith(".mp3") || lower.endsWith(".ogg");
                 });
-                if (inputs == null) return;
+                if (inputs == null) { conversionRunning=false; return; }
                 int converted = 0, failed = 0;
                 for (File input : inputs) {
                     File output = new File(soundsDir, input.getName() + ".wav");
@@ -77,9 +97,10 @@ public class SoundpadScreen extends Screen {
                     if (SoundpadAddon.getAudioPlayer().convertToWav(input, output)) converted++;
                     else failed++;
                 }
+                conversionRunning=false;
                 final int successCount = converted, failCount = failed;
                 if (successCount + failCount > 0) net.minecraft.client.Minecraft.getInstance().execute(() -> {
-                    statusMessage = "Converted: " + successCount + ", failed: " + failCount;
+                    statusMessage = tr("Converted: ", "Конвертировано: ") + successCount + tr(", failed: ", ", ошибок: ") + failCount;
                     rebuildWidgets();
                 });
             }, "Soundpad-Converter");
@@ -94,7 +115,7 @@ public class SoundpadScreen extends Screen {
         int right = Math.max(100, panelWidth * 21 / 100);
         int tracksX = panelX + sidebar + 6, tracksW = panelWidth - sidebar - right - 12;
         int top = panelY + 56, bottom = panelY + panelHeight - 84;
-        addRenderableWidget(new FlatButton(panelX + 5, top, sidebar - 10, 18, "ALL TRACKS", () -> { selectedGroup = "ALL TRACKS"; page=0; rebuildWidgets(); }));
+        addRenderableWidget(new FlatButton(panelX + 5, top, sidebar - 10, 18, tr("ALL TRACKS", "ВСЕ ТРЕКИ"), () -> { selectedGroup = "ALL TRACKS"; page=0; rebuildWidgets(); }));
         int groupY = top + 22;
         for (String group : groups.keySet()) {
             if (groupY + 40 > bottom) break;
@@ -110,16 +131,11 @@ public class SoundpadScreen extends Screen {
                 if (!name.isEmpty() && !name.equalsIgnoreCase("ALL TRACKS") && !groups.containsKey(name)) { groups.put(name, new java.util.LinkedHashSet<>()); saveGroups(); selectedGroup=name; }
                 creatingGroup=false; rebuildWidgets();
             }));
-        } else addRenderableWidget(new FlatButton(panelX+5, groupY, sidebar-10, 18, "+ Group", () -> { creatingGroup=true; rebuildWidgets(); }));
-        addRenderableWidget(new FlatButton(panelX + panelWidth - right + 6, panelY + 39, right - 38, 20, "Folder", this::openFolder));
+        } else addRenderableWidget(new FlatButton(panelX+5, groupY, sidebar-10, 18, tr("+  Group", "+  Группа"), () -> { creatingGroup=true; rebuildWidgets(); }));
+        addRenderableWidget(new FlatButton(panelX + panelWidth - right + 6, panelY + 39, right - 38, 20, tr("▣  Folder", "▣  Папка"), this::openFolder));
         addRenderableWidget(new FlatButton(panelX + panelWidth - 28, panelY + 39, 22, 20, settingsOpen ? "<" : "gear", () -> { settingsOpen = !settingsOpen; rebuildWidgets(); }));
-        if (false) {
-            addRenderableWidget(new FlatButton(tracksX, top, tracksW, 20, "Mic: " + (player.isOutputToMic() ? "ON" : "OFF"), () -> { player.setOutputToMic(!player.isOutputToMic()); rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(tracksX, top + 25, tracksW, 20, "Headphones: " + (player.isOutputToHeadphones() ? "ON" : "OFF"), () -> { player.setOutputToHeadphones(!player.isOutputToHeadphones()); rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(tracksX, top + 50, tracksW, 20, "Output: system default", () -> {}));
-            addRenderableWidget(new FlatButton(tracksX, top + 75, 52, 20, "-5 dB", () -> { player.setGainDb(player.getGainDb()-5); rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(tracksX + 56, top + 75, 52, 20, "+5 dB", () -> { player.setGainDb(player.getGainDb()+5); rebuildWidgets(); }));
-        } else {
+        addRenderableWidget(new FlatButton(panelX + panelWidth - right + 6, panelY + 64, right - 12, 20, tr("↓  Convert", "↓  Конвертировать"), () -> { if (!conversionRunning) { conversionStarted=false; rebuildWidgets(); } }));
+        {
             File[] files = soundsDir.listFiles((dir, name) -> name.toLowerCase(Locale.ROOT).endsWith(".wav") && (selectedGroup.equals("ALL TRACKS") || groups.getOrDefault(selectedGroup, java.util.Set.of()).contains(name)));
             if (files != null) {
                 Arrays.sort(files, Comparator.comparing(File::getName, String.CASE_INSENSITIVE_ORDER));
@@ -130,44 +146,41 @@ public class SoundpadScreen extends Screen {
                     addRenderableWidget(new TrackButton(tracksX, y, tracksW, file));
                 }
                 if (pages > 1) {
-                    addRenderableWidget(new FlatButton(panelX + panelWidth - right + 6, top + 28, 34, 18, "<", () -> { page = Math.max(0, page - 1); rebuildWidgets(); }));
-                    addRenderableWidget(new FlatButton(panelX + panelWidth - right + 44, top + 28, 34, 18, ">", () -> { page++; rebuildWidgets(); }));
+                    addRenderableWidget(new FlatButton(panelX + panelWidth - right + 6, top + 56, 34, 18, "<", () -> { page = Math.max(0, page - 1); rebuildWidgets(); }));
+                    addRenderableWidget(new FlatButton(panelX + panelWidth - right + 44, top + 56, 34, 18, ">", () -> { page++; rebuildWidgets(); }));
                 }
             }
         }
         addRenderableWidget(new Timeline(panelX + 15, panelY + panelHeight - 71, panelWidth - 30, 12));
         addRenderableWidget(new FlatButton(panelX + 15, panelY + panelHeight - 37, 28, 25, player.isPaused() ? "play" : "pause", () -> { player.togglePause(); rebuildWidgets(); }));
-        addRenderableWidget(new FlatButton(panelX + 48, panelY + panelHeight - 37, 28, 25, "■", () -> { player.stop(); statusMessage = "Stopped"; rebuildWidgets(); }));
+        addRenderableWidget(new FlatButton(panelX + 48, panelY + panelHeight - 37, 28, 25, "■", () -> { player.stop(); statusMessage = tr("Stopped", "Остановлено"); rebuildWidgets(); }));
         if (contextFile != null && !settingsOpen) {
             for (var child : children()) if (child instanceof AbstractWidget widget) widget.active = false;
             int x = contextX, y = contextY;
-            addRenderableWidget(new FlatButton(x,y,140,18,confirmDelete ? "Confirm deletion" : "Delete...", () -> {
+            addRenderableWidget(new FlatButton(x,y,140,18,confirmDelete ? tr("Confirm deletion", "Подтвердить удаление") : tr("×  Delete...", "×  Удалить..."), () -> {
                 if (!confirmDelete) { confirmDelete = true; rebuildWidgets(); return; }
-                if (contextFile.delete()) { for (var set : groups.values()) set.remove(contextFile.getName()); saveGroups(); colors.remove(contextFile.getName()); saveColors(); statusMessage="Deleted"; }
-                else statusMessage="Could not delete track";
+                if (contextFile.delete()) { for (var set : groups.values()) set.remove(contextFile.getName()); saveGroups(); colors.remove(contextFile.getName()); saveColors(); if (player.isLooping(contextFile.getName())) { player.toggleLoop(contextFile.getName()); saveRepeat(); } statusMessage=tr("Deleted", "Удалено"); }
+                else statusMessage=tr("Could not delete track", "Не удалось удалить трек");
                 contextFile=null; confirmDelete=false; rebuildWidgets();
             }));
-            addRenderableWidget(new FlatButton(x,y+20,140,18,"Change color", () -> {
-                int[] palette = {0xFF313955,0xFF70475C,0xFF466B63,0xFF77613E,0xFF574C7A};
-                int old = colors.getOrDefault(contextFile.getName(), palette[0]); int i=0;
-                while (i<palette.length && palette[i]!=old) i++;
-                colors.put(contextFile.getName(), palette[(i+1)%palette.length]); saveColors(); contextFile=null; rebuildWidgets();
-            }));
-            addRenderableWidget(new FlatButton(x,y+40,140,18,"Bind key", () -> { waitingForKey="track:"+contextFile.getName(); contextFile=null; rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(x,y+60,140,18,"Set action", () -> { actionFile=contextFile; contextFile=null; dialog="actions"; rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(x,y+80,140,18,"Close", () -> { contextFile=null; confirmDelete=false; rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(x,y+20,140,18,tr("●  Color...", "●  Цвет..."), () -> { actionFile=contextFile; contextFile=null; dialog="colors"; rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(x,y+40,140,18,tr("⌨  Bind key", "⌨  Клавиша"), () -> { waitingForKey="track:"+contextFile.getName(); contextFile=null; rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(x,y+60,140,18,tr("⚡  Set action", "⚡  Действие"), () -> { actionFile=contextFile; contextFile=null; dialog="actions"; rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(x,y+80,140,18,tr("↻  Repeat", "↻  Повтор") + (player.isLooping(contextFile.getName()) ? " [ON]" : " [OFF]"), () -> { player.toggleLoop(contextFile.getName()); saveRepeat(); contextFile=null; rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(x,y+100,140,18,tr("Close", "Закрыть"), () -> { contextFile=null; confirmDelete=false; rebuildWidgets(); }));
         }
         if (settingsOpen) {
             for (var child : children()) if (child instanceof AbstractWidget widget) widget.active = false;
-            int ox = panelX + panelWidth/2 - 120, oy = panelY + panelHeight/2 - 70;
-            addRenderableWidget(new Overlay(ox, oy, 240, 140));
+            int ox = panelX + panelWidth/2 - 120, oy = panelY + panelHeight/2 - 80;
+            addRenderableWidget(new Overlay(ox, oy, 240, 160));
             addRenderableWidget(new FlatButton(ox+208,oy+8,24,18,"X", () -> { settingsOpen=false; rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(ox+8,oy+32,224,18,"Mic: " + (player.isOutputToMic()?"ON":"OFF"), () -> { player.setOutputToMic(!player.isOutputToMic()); rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(ox+8,oy+54,224,18,"Headphones: " + (player.isOutputToHeadphones()?"ON":"OFF"), () -> { player.setOutputToHeadphones(!player.isOutputToHeadphones()); rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(ox+8,oy+32,224,18,tr("Mic: ", "Микрофон: ") + (player.isOutputToMic()?tr("ON","ВКЛ"):tr("OFF","ВЫКЛ")), () -> { player.setOutputToMic(!player.isOutputToMic()); rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(ox+8,oy+54,224,18,tr("Headphones: ", "Наушники: ") + (player.isOutputToHeadphones()?tr("ON","ВКЛ"):tr("OFF","ВЫКЛ")), () -> { player.setOutputToHeadphones(!player.isOutputToHeadphones()); rebuildWidgets(); }));
             addRenderableWidget(new FlatButton(ox+8,oy+76,108,18,"-5 dB", () -> { player.setGainDb(player.getGainDb()-5); rebuildWidgets(); }));
             addRenderableWidget(new FlatButton(ox+124,oy+76,108,18,"+5 dB", () -> { player.setGainDb(player.getGainDb()+5); rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(ox+8,oy+99,108,18,String.format(Locale.ROOT,"Gain: %+.0f dB",player.getGainDb()), () -> {}));
-            addRenderableWidget(new FlatButton(ox+124,oy+99,108,18,"Key bindings", () -> { settingsOpen=false; dialog="bindings"; rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(ox+8,oy+99,108,18,String.format(Locale.ROOT,tr("Gain: %+.0f dB", "Громкость: %+.0f дБ"),player.getGainDb()), () -> {}));
+            addRenderableWidget(new FlatButton(ox+8,oy+122,224,18,tr("Language: English", "Язык: Русский"), () -> { russian=!russian; saveLanguage(); rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(ox+124,oy+99,108,18,tr("Key bindings", "Клавиши"), () -> { settingsOpen=false; dialog="bindings"; rebuildWidgets(); }));
         }
 
         if (!dialog.isEmpty() || waitingForKey != null) {
@@ -176,19 +189,26 @@ public class SoundpadScreen extends Screen {
             addRenderableWidget(new Overlay(ox,oy,240,140));
             addRenderableWidget(new FlatButton(ox+208,oy+6,24,18,"X", () -> { dialog=""; waitingForKey=null; actionFile=null; rebuildWidgets(); }));
             if (waitingForKey != null) {
-                addRenderableWidget(new FlatButton(ox+10,oy+46,220,20,"Press key (Esc cancels)", () -> {}));
+                addRenderableWidget(new FlatButton(ox+10,oy+46,220,20,tr("Press key (Esc cancels)", "Нажмите клавишу (Esc — отмена)"), () -> {}));
             } else if (dialog.equals("bindings")) {
-                String[] labels={"Pause / resume", "Stop", "Restart"}; String[] ids={"@pause","@stop","@restart"};
+                String[] labels={tr("Pause / resume","Пауза / играть"), tr("Stop","Стоп"), tr("Restart","С начала")}; String[] ids={"@pause","@stop","@restart"};
                 for (int i=0;i<ids.length;i++) { String id=ids[i]; int y=oy+30+i*23;
                     Integer key=SoundpadBindings.get().keys.get(id);
-                    addRenderableWidget(new FlatButton(ox+10,y,220,18,labels[i]+": "+(key==null?"unbound":key), () -> { waitingForKey=id; rebuildWidgets(); }));
+                    addRenderableWidget(new FlatButton(ox+10,y,220,18,labels[i]+": "+(key==null?tr("unbound","не назначено"):key), () -> { waitingForKey=id; rebuildWidgets(); }));
                 }
-                addRenderableWidget(new FlatButton(ox+10,oy+102,220,18,"Clear all bindings", () -> { SoundpadBindings.get().keys.clear(); SoundpadBindings.get().save(); rebuildWidgets(); }));
+                addRenderableWidget(new FlatButton(ox+10,oy+102,220,18,tr("Clear all bindings", "Сбросить клавиши"), () -> { SoundpadBindings.get().keys.clear(); SoundpadBindings.get().save(); rebuildWidgets(); }));
+            } else if (dialog.equals("colors") && actionFile != null) {
+                int[] palette={0xFF313955,0xFF70475C,0xFF466B63,0xFF77613E,0xFF574C7A,0xFF8D4851,0xFF386C8C,0xFF71864D};
+                for (int i=0;i<palette.length;i++) { int color=palette[i], x=ox+16+(i%4)*53, y=oy+38+(i/4)*32;
+                    addRenderableWidget(new FlatButton(x,y,45,24,"", () -> { colors.put(actionFile.getName(),color); saveColors(); actionFile=null; dialog=""; rebuildWidgets(); }) {
+                        @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g,int mx,int my,float delta) { g.fill(getX(),getY(),getRight(),getBottom(),color); if (isHoveredOrFocused()) g.fill(getX(),getBottom()-2,getRight(),getBottom(),0xFFFFFFFF); }
+                    });
+                }
             } else if (dialog.equals("actions") && actionFile != null) {
-                String[] labels={"Eat", "Jump", "Land", "Damage", "Death"}; String[] ids={"eat","jump","land","damage","death"};
+                String[] labels={tr("Eat","Еда"), tr("Jump","Прыжок"), tr("Land","Приземление"), tr("Damage","Урон"), tr("Death","Смерть")}; String[] ids={"eat","jump","land","damage","death"};
                 for (int i=0;i<ids.length;i++) { String id=ids[i]; int y=oy+25+i*20;
                     boolean assigned=actionFile.getName().equals(SoundpadBindings.get().actions.get(id));
-                    addRenderableWidget(new FlatButton(ox+10,y,220,18,labels[i]+(assigned?" [ON]":""), () -> {
+                    addRenderableWidget(new FlatButton(ox+10,y,220,18,labels[i]+(assigned?tr(" [ON]"," [ВКЛ]"):""), () -> {
                         if (assigned) SoundpadBindings.get().actions.remove(id); else SoundpadBindings.get().actions.put(id,actionFile.getName());
                         SoundpadBindings.get().save(); rebuildWidgets();
                     }));
@@ -207,17 +227,17 @@ public class SoundpadScreen extends Screen {
         int sidebar = Math.max(74, panelWidth * 17 / 100), right = Math.max(100, panelWidth * 21 / 100);
         int split = panelX + panelWidth - right, listBottom = panelY + panelHeight - 85;
         g.fill(0, 0, width, height, 0x85000000);
-        g.fill(panelX, panelY, panelX+panelWidth, panelY+panelHeight, 0xFF11141B);
-        g.fill(panelX, panelY, panelX+panelWidth, panelY+3, 0xFFAD78FA);
-        g.fill(panelX, panelY+3, panelX+panelWidth, panelY+31, 0xFF1B1F2B);
+        g.fill(panelX, panelY, panelX+panelWidth, panelY+panelHeight, 0xFF171A22);
+        g.fill(panelX, panelY, panelX+panelWidth, panelY+3, 0xFF58A6FF);
+        g.fill(panelX, panelY+3, panelX+panelWidth, panelY+31, 0xFF222630);
         g.fill(panelX, panelY+31, split, panelY+33, BUTTON);
         g.fill(panelX, panelY+51, split, panelY+53, BUTTON);
         g.fill(panelX+sidebar, panelY+31, panelX+sidebar+2, listBottom, BUTTON);
         g.fill(split, panelY+31, split+2, listBottom, BUTTON);
         g.fill(panelX, listBottom, split+2, listBottom+2, BUTTON);
         g.centeredText(font, title, panelX + panelWidth/2, panelY+11, 0xFFF4F5F9);
-        g.text(font, "Groups", panelX+5, panelY+37, 0xFFCDD2DE);
-        g.centeredText(font, Component.literal("Tracks"), panelX+sidebar+(split-panelX-sidebar)/2, panelY+37, 0xFFCDD2DE);
+        g.text(font, tr("Groups", "Группы"), panelX+5, panelY+37, 0xFFCDD2DE);
+        g.centeredText(font, Component.literal(tr("Tracks", "Треки")), panelX+sidebar+(split-panelX-sidebar)/2, panelY+37, 0xFFCDD2DE);
         String info = player.isPlaying() ? String.format(Locale.ROOT, "%d:%02d / %d:%02d  %s", player.getPositionSeconds()/60, player.getPositionSeconds()%60, player.getDurationSeconds()/60, player.getDurationSeconds()%60, player.getActiveTrackName()) : statusMessage;
         if (!player.getOutputError().isEmpty()) info = player.getOutputError();
         g.text(font, fitText(info, panelWidth - 30), panelX+15, panelY+panelHeight-55, 0xFFABB5C9);
@@ -238,7 +258,7 @@ public class SoundpadScreen extends Screen {
         if (!settingsOpen && dialog.isEmpty() && waitingForKey == null) {
             if (contextFile != null) {
                 boolean insideMenu = e.x() >= contextX && e.x() < contextX + 140
-                        && e.y() >= contextY && e.y() < contextY + 98;
+                        && e.y() >= contextY && e.y() < contextY + 118;
                 if (insideMenu) return super.mouseClicked(e, doubleClick);
                 contextFile = null;
                 confirmDelete = false;
@@ -250,7 +270,7 @@ public class SoundpadScreen extends Screen {
                     if (child instanceof TrackButton track && track.isMouseOver(e.x(), e.y())) {
                         contextFile = track.file;
                         contextX = Math.max(panelX, Math.min((int) e.x(), panelX + panelWidth - 140));
-                        contextY = Math.max(panelY, Math.min((int) e.y(), panelY + panelHeight - 98));
+                        contextY = Math.max(panelY, Math.min((int) e.y(), panelY + panelHeight - 118));
                         confirmDelete = false;
                         rebuildWidgets();
                         return true;
@@ -267,6 +287,7 @@ public class SoundpadScreen extends Screen {
         FlatButton(int x, int y, int w, int h, String label, Runnable action) { super(x,y,w,h,Component.literal(label)); this.action=action; }
         @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
             g.fill(getX(), getY(), getRight(), getBottom(), isHoveredOrFocused() ? HOVER : (this instanceof TrackButton t ? colors.getOrDefault(t.file.getName(), BUTTON) : BUTTON));
+            if (isHoveredOrFocused()) g.fill(getX(), getY(), getX()+2, getBottom(), 0xFF58A6FF);
             String icon = getMessage().getString();
             int cx = getX()+getWidth()/2, cy = getY()+getHeight()/2;
             if (icon.equals("pause")) {
@@ -275,7 +296,7 @@ public class SoundpadScreen extends Screen {
                 g.fill(cx-5,cy-5,cx+5,cy+5,0xFFF2F3F8); g.fill(cx-2,cy-2,cx+2,cy+2,BUTTON);
                 g.fill(cx-1,cy-7,cx+1,cy+7,0xFFF2F3F8); g.fill(cx-7,cy-1,cx+7,cy+1,0xFFF2F3F8); g.fill(cx-2,cy-2,cx+2,cy+2,BUTTON);
             } else if (icon.equals("play")) {
-                for (int i=0;i<7;i++) g.fill(cx-4+i,cy-i,cx-3+i,cy+i+1,0xFFF2F3F8);
+                for (int i=0;i<7;i++) g.fill(cx-4+i,cy-(6-i),cx-3+i,cy+(6-i)+1,0xFFF2F3F8);
             } else g.centeredText(font, getMessage(), cx, getY()+(getHeight()-8)/2, 0xFFF2F3F8);
         }
         @Override public void onClick(MouseButtonEvent event, boolean doubleClick) { action.run(); }
@@ -283,7 +304,7 @@ public class SoundpadScreen extends Screen {
     }
     private class TrackButton extends FlatButton {
         private final File file; private boolean dragged;
-        TrackButton(int x,int y,int w,File file) { super(x,y,w,19,fitText(file.getName(),w-12), () -> {}); this.file=file; }
+        TrackButton(int x,int y,int w,File file) { super(x,y,w,19,fitText("♪  " + file.getName(),w-12), () -> {}); this.file=file; }
         @Override public void onClick(MouseButtonEvent event, boolean doubleClick) { dragged=false; }
         @Override protected void onDrag(MouseButtonEvent e, double dx, double dy) { dragged=true; }
         @Override public void onRelease(MouseButtonEvent e) {
@@ -291,19 +312,19 @@ public class SoundpadScreen extends Screen {
                 int sidebar = Math.max(74, panelWidth*17/100), y=panelY+56+22;
                 for (String name : groups.keySet()) {
                     if (e.x() >= panelX+5 && e.x() < panelX+sidebar-5 && e.y() >= y && e.y() < y+18) {
-                        groups.get(name).add(file.getName()); saveGroups(); statusMessage="Added to " + name; rebuildWidgets(); return;
+                        groups.get(name).add(file.getName()); saveGroups(); statusMessage=tr("Added to ", "Добавлено в ") + name; rebuildWidgets(); return;
                     }
                     y+=22;
                 }
-            } else { boolean ok=player.playFile(file); statusMessage=ok ? "Playing: "+file.getName() : "Failed: "+player.getLastError(); rebuildWidgets(); }
+            } else { boolean ok=player.playFile(file); statusMessage=ok ? tr("Playing: ", "Играет: ")+file.getName() : tr("Failed: ", "Ошибка: ")+player.getLastError(); rebuildWidgets(); }
         }
     }
     private class Overlay extends AbstractWidget {
         Overlay(int x,int y,int w,int h) { super(x,y,w,h,Component.literal("Settings")); active=false; }
         @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g,int x,int y,float d) {
             g.fill(panelX,panelY,panelX+panelWidth,panelY+panelHeight,0xB0000000);
-            g.fill(getX()-2,getY()-2,getRight()+2,getBottom()+2,0xFFAD78FA);
-            g.fill(getX(),getY(),getRight(),getBottom(),0xFF1B1F2B);
+            g.fill(getX()-2,getY()-2,getRight()+2,getBottom()+2,0xFF58A6FF);
+            g.fill(getX(),getY(),getRight(),getBottom(),0xFF222630);
         }
         @Override protected void updateWidgetNarration(NarrationElementOutput output) {}
     }
@@ -317,7 +338,7 @@ public class SoundpadScreen extends Screen {
         @Override public void extractWidgetRenderState(GuiGraphicsExtractor g,int mx,int my,float delta) {
             if (!dragging) value=player.getProgress();
             int y=getY()+getHeight()/2; int pos=getX()+4+(int)((getWidth()-8)*value);
-            g.fill(getX(),y-2,getRight(),y+2,BUTTON); g.fill(getX(),y-2,pos,y+2,0xFFAD78FA);
+            g.fill(getX(),y-2,getRight(),y+2,BUTTON); g.fill(getX(),y-2,pos,y+2,0xFF58A6FF);
             g.fill(pos-2,y-5,pos+2,y+5,0xFFE6E7ED);
         }
     }

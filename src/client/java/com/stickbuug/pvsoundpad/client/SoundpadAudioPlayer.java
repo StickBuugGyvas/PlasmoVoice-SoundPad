@@ -15,6 +15,11 @@ public class SoundpadAudioPlayer {
 
     private short[] currentSamples = null;
     private int cursor = 0;
+    private final java.util.Set<String> loopTracks = new java.util.HashSet<>();
+    public synchronized boolean isLooping(String name) { return loopTracks.contains(name); }
+    public synchronized void toggleLoop(String name) { if (!loopTracks.remove(name)) loopTracks.add(name); }
+    public synchronized void setLoopTracks(java.util.Collection<String> names) { loopTracks.clear(); loopTracks.addAll(names); }
+    public synchronized java.util.Set<String> getLoopTracks() { return new java.util.HashSet<>(loopTracks); }
     private boolean paused = false;
     private String activeTrackName = "";
     private String lastError = "";
@@ -104,8 +109,14 @@ public class SoundpadAudioPlayer {
         java.nio.file.Path temp = null;
         try {
             temp = Files.createTempFile(destination.toPath().getParent(), "soundpad-", ".tmp");
-            try (AudioInputStream stream = new AudioInputStream(new java.io.ByteArrayInputStream(bytes), TARGET_FORMAT, samples.length)) {
-                AudioSystem.write(stream, javax.sound.sampled.AudioFileFormat.Type.WAVE, temp.toFile());
+            try (var out = Files.newOutputStream(temp)) {
+                ByteBuffer header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN);
+                header.put(new byte[]{'R','I','F','F'}).putInt(36 + bytes.length);
+                header.put(new byte[]{'W','A','V','E','f','m','t',' '}).putInt(16);
+                header.putShort((short)1).putShort((short)1).putInt(48000).putInt(96000);
+                header.putShort((short)2).putShort((short)16);
+                header.put(new byte[]{'d','a','t','a'}).putInt(bytes.length);
+                out.write(header.array()); out.write(bytes);
             }
             Files.move(temp, destination.toPath());
             return true;
@@ -260,7 +271,9 @@ public class SoundpadAudioPlayer {
     }
 
     private short[] decodeWithAudioSystem(File file) throws Exception {
-        try (AudioInputStream original = AudioSystem.getAudioInputStream(file)) {
+        try (AudioInputStream original = file.getName().toLowerCase(Locale.ROOT).endsWith(".ogg")
+                ? new javazoom.spi.vorbis.sampled.file.VorbisAudioFileReader().getAudioInputStream(file)
+                : AudioSystem.getAudioInputStream(file)) {
             AudioFormat src = original.getFormat();
 
             float sampleRate = src.getSampleRate() > 0 ? src.getSampleRate() : 44100f;
@@ -276,7 +289,9 @@ public class SoundpadAudioPlayer {
                     false
             );
 
-            try (AudioInputStream pcmStream = AudioSystem.getAudioInputStream(pcm16, original)) {
+            try (AudioInputStream pcmStream = file.getName().toLowerCase(Locale.ROOT).endsWith(".ogg")
+                    ? new javazoom.spi.vorbis.sampled.convert.VorbisFormatConversionProvider().getAudioInputStream(pcm16, original)
+                    : AudioSystem.getAudioInputStream(pcm16, original)) {
                 byte[] raw = pcmStream.readAllBytes();
                 ByteBuffer data = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN);
                 int frames = raw.length / (channels * 2);
@@ -405,7 +420,8 @@ public class SoundpadAudioPlayer {
         if (advanceCursor) {
             cursor += toCopy;
             if (cursor >= currentSamples.length) {
-                stop();
+                if (loopTracks.contains(activeTrackName)) cursor = 0;
+                else { currentSamples = null; cursor = 0; paused = false; activeTrackName = ""; }
             }
         }
         return frame;
