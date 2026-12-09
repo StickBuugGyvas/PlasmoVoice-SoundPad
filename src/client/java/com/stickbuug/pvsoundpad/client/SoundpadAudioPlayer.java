@@ -21,6 +21,7 @@ public class SoundpadAudioPlayer {
     public synchronized void setLoopTracks(java.util.Collection<String> names) { loopTracks.clear(); loopTracks.addAll(names); }
     public synchronized java.util.Set<String> getLoopTracks() { return new java.util.HashSet<>(loopTracks); }
     private boolean paused = false;
+    private boolean manuallyStarted;
     private String activeTrackName = "";
     private String lastError = "";
 
@@ -78,7 +79,8 @@ public class SoundpadAudioPlayer {
 
     // ===================== PUBLIC =====================
 
-    public synchronized boolean playFile(File audioFile) {
+    public synchronized boolean playFile(File audioFile) { return playFile(audioFile, true); }
+    public synchronized boolean playFile(File audioFile, boolean manual) {
         lastError = "";
         if (audioFile == null || !audioFile.isFile()) {
             lastError = "File not found";
@@ -94,6 +96,7 @@ public class SoundpadAudioPlayer {
         }
 
         monitorFrames.clear();
+        this.manuallyStarted = manual;
         this.currentSamples = loaded;
         this.cursor = 0;
         this.paused = false;
@@ -144,6 +147,8 @@ public class SoundpadAudioPlayer {
     public synchronized boolean isPlaying() {
         return currentSamples != null && cursor < currentSamples.length;
     }
+
+    public synchronized boolean isManuallyStarted() { return manuallyStarted; }
 
     public synchronized boolean isPaused() {
         return paused;

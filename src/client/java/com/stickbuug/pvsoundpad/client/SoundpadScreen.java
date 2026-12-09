@@ -66,7 +66,7 @@ public class SoundpadScreen extends Screen {
     boolean isRussian() { return russian; }
     private String tr(String en, String ru) { return russian ? ru : en; }
     private void saveLanguage() { try { java.nio.file.Files.writeString(new File(soundsDir.getParentFile(), "language.txt").toPath(), russian ? "ru" : "en"); } catch (Exception ignored) {} }
-    private void loadLanguage() { try { russian = java.nio.file.Files.readString(new File(soundsDir.getParentFile(), "language.txt").toPath()).trim().equals("ru"); } catch (Exception ignored) {} }
+    private void loadLanguage() { try { russian = java.nio.file.Files.readString(new File(soundsDir.getParentFile(), "language.txt").toPath()).trim().equals("ru"); } catch (Exception ignored) { russian=net.minecraft.client.Minecraft.getInstance().getLanguageManager().getSelected().equalsIgnoreCase("ru_ru"); } }
     private boolean conversionStarted, settingsOpen, creatingGroup;
     private volatile boolean conversionRunning;
     private File contextFile;
@@ -234,6 +234,8 @@ public class SoundpadScreen extends Screen {
         addRenderableWidget(new Timeline(panelX + 15, panelY + panelHeight - 71, panelWidth - 30, 12));
         addRenderableWidget(new FlatButton(panelX + 15, panelY + panelHeight - 37, 28, 25, player.isPaused() ? "play" : "pause", () -> { player.togglePause(); rebuildWidgets(); }));
         addRenderableWidget(new FlatButton(panelX + 48, panelY + panelHeight - 37, 28, 25, "■", () -> { player.stop(); statusMessage = tr("Stopped", "Остановлено"); rebuildWidgets(); }));
+        addRenderableWidget(new FlatButton(panelX+panelWidth-79,panelY+panelHeight-37,32,25,player.isOutputToMic()?"mic-on":"mic-off", () -> { player.setOutputToMic(!player.isOutputToMic()); rebuildWidgets(); }));
+        addRenderableWidget(new FlatButton(panelX+panelWidth-42,panelY+panelHeight-37,32,25,player.isOutputToHeadphones()?"headphones-on":"headphones-off", () -> { player.setOutputToHeadphones(!player.isOutputToHeadphones()); rebuildWidgets(); }));
         widgetAnimation=1;
         if (contextFile != null && !settingsOpen) {
             for (var child : children()) if (child instanceof AbstractWidget widget) widget.active = false;
@@ -280,7 +282,8 @@ public class SoundpadScreen extends Screen {
             addRenderableWidget(new FlatButton(ox+8,oy+99,108,18,String.format(Locale.ROOT,tr("Gain: %+.0f dB", "Громкость: %+.0f дБ"),player.getGainDb()), () -> {}));
             addRenderableWidget(new FlatButton(ox+8,oy+122,224,18,tr("Language: English", "Язык: Русский"), () -> { russian=!russian; saveLanguage(); rebuildWidgets(); }));
             addRenderableWidget(new FlatButton(ox+8,oy+145,224,18,tr("Theme: ", "Тема: ")+THEMES[themeIndex], () -> { themeIndex=(themeIndex+1)%THEMES.length; saveTheme(); rebuildWidgets(); }));
-            addRenderableWidget(new FlatButton(ox+8,oy+168,224,18,tr("Animations: ", "Анимации: ")+(animations?tr("ON","ВКЛ"):tr("OFF","ВЫКЛ")), () -> { animations=!animations; saveAnimations(); rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(ox+8,oy+168,108,18,tr("Animations", "Анимации")+": "+(animations?tr("ON","ВКЛ"):tr("OFF","ВЫКЛ")), () -> { animations=!animations; saveAnimations(); rebuildWidgets(); }));
+            addRenderableWidget(new FlatButton(ox+124,oy+168,108,18,tr("Mini player", "Мини-плеер"), () -> { settingsOpen=false; dialog="mini"; rebuildWidgets(); }));
             addRenderableWidget(new FlatButton(ox+124,oy+99,108,18,tr("Key bindings", "Клавиши"), () -> { settingsOpen=false; dialog="bindings"; rebuildWidgets(); }));
         }
 
@@ -292,6 +295,10 @@ public class SoundpadScreen extends Screen {
             addRenderableWidget(new FlatButton(ox+208,oy+6,24,18,"X", () -> { dialog=""; waitingForKey=null; actionFile=null; rebuildWidgets(); }));
             if (waitingForKey != null) {
                 addRenderableWidget(new FlatButton(ox+10,oy+46,220,20,tr("Press key (Esc cancels)", "Нажмите клавишу (Esc — отмена)"), () -> {}));
+            } else if (dialog.equals("mini")) {
+                addRenderableWidget(new FlatButton(ox+10,oy+33,220,20,tr("Background: ","Фон: ")+(MiniPlayer.transparent()?tr("Transparent","Прозрачный"):tr("Opaque","Непрозрачный")), () -> { MiniPlayer.toggleTransparency(); rebuildWidgets(); }));
+                addRenderableWidget(new FlatButton(ox+10,oy+58,220,20,tr("Theme: ","Тема: ")+MiniPlayer.themeName(), () -> { MiniPlayer.nextTheme(); rebuildWidgets(); }));
+                addRenderableWidget(new FlatButton(ox+10,oy+83,220,20,tr("Position: ","Положение: ")+MiniPlayer.cornerName(russian), () -> { MiniPlayer.nextCorner(); rebuildWidgets(); }));
             } else if (dialog.equals("bindings")) {
                 String[] labels={tr("Open soundpad","Открыть soundpad"),tr("Pause / resume","Пауза / играть"), tr("Stop","Стоп"), tr("Restart","С начала")}; String[] ids={"@open","@pause","@stop","@restart"};
                 for (int i=0;i<ids.length;i++) { String id=ids[i]; int y=oy+25+i*19;
@@ -334,9 +341,16 @@ public class SoundpadScreen extends Screen {
         int sidebar = Math.max(74, panelWidth * 17 / 100), right = Math.max(100, panelWidth * 21 / 100);
         int split = panelX + panelWidth - right, listBottom = panelY + panelHeight - 85;
         g.fill(0, 0, width, height, 0x85000000);
-        g.fill(panelX, panelY, panelX+panelWidth, panelY+panelHeight, panelColor());
-        gradient(g,panelX,panelY,panelWidth,3);
-        g.fill(panelX, panelY+3, panelX+panelWidth, panelY+31, headerColor());
+        for (int row=0;row<panelHeight;row++) {
+            float t=panelHeight<=1?0:(float)row/(panelHeight-1);
+            int col=themeIndex==0?panelColor():mix(mix(0xff171a22,THEME_START[themeIndex],0.24f),mix(0xff171a22,THEME_END[themeIndex],0.24f),t);
+            int edge=Math.min(row,panelHeight-1-row);
+            int inset=edge<1?7:edge<2?5:edge<4?3:edge<6?2:edge<8?1:0;
+            g.fill(panelX+inset,panelY+row,panelX+panelWidth-inset,panelY+row+1,col);
+        }
+        gradient(g,panelX+7,panelY,panelWidth-14,3);
+        g.fill(panelX+3, panelY+3, panelX+panelWidth-3, panelY+8, headerColor());
+        g.fill(panelX, panelY+8, panelX+panelWidth, panelY+31, headerColor());
         g.fill(panelX, panelY+31, split, panelY+33, buttonColor());
         g.fill(panelX, panelY+51, split, panelY+53, buttonColor());
         g.fill(panelX+sidebar, panelY+31, panelX+sidebar+2, listBottom, buttonColor());
@@ -354,6 +368,7 @@ public class SoundpadScreen extends Screen {
             float progress=groupProgress(2);
             g.pose().pushMatrix(); g.pose().translate(0,(1f-progress)*10f);
             g.text(font, tr("Settings", "Настройки"), ox+10, oy+13, fade(0xFFF2F3F8,progress));
+            g.centeredText(font, "all rights reserved to StickBuug", ox+120, oy+190, fade(0xFFABB5C9,progress));
             g.pose().popMatrix();
         }
         if (dialog.equals("actions") && actionFile != null && waitingForKey == null) {
@@ -413,7 +428,7 @@ public class SoundpadScreen extends Screen {
         @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g, int mx, int my, float delta) {
             int group=animationGroups.getOrDefault(this,0); float ap=groupProgress(group);
             g.pose().pushMatrix(); if(group==2) g.pose().translate(0,(1f-ap)*10f);
-            g.fill(getX(), getY(), getRight(), getBottom(), fade(isHoveredOrFocused() ? hoverColor() : (this instanceof TrackButton t ? colors.getOrDefault(t.file.getName(), buttonColor()) : buttonColor()),ap));
+            MiniPlayer.rounded(g,getX(),getY(),getWidth(),getHeight(),fade(isHoveredOrFocused() ? hoverColor() : (this instanceof TrackButton t ? colors.getOrDefault(t.file.getName(), buttonColor()) : buttonColor()),ap));
             if (isHoveredOrFocused()) g.fill(getX(), getY(), getX()+2, getBottom(), fade(accentColor(),ap));
             String icon = getMessage().getString();
             int cx = getX()+getWidth()/2, cy = getY()+getHeight()/2;
@@ -422,6 +437,17 @@ public class SoundpadScreen extends Screen {
             } else if (icon.equals("gear")) {
                 g.fill(cx-5,cy-5,cx+5,cy+5,0xFFF2F3F8); g.fill(cx-2,cy-2,cx+2,cy+2,buttonColor());
                 g.fill(cx-1,cy-7,cx+1,cy+7,0xFFF2F3F8); g.fill(cx-7,cy-1,cx+7,cy+1,0xFFF2F3F8); g.fill(cx-2,cy-2,cx+2,cy+2,buttonColor());
+            } else if (icon.startsWith("mic-")) {
+                int ink=fade(0xFFF2F3F8,ap);
+                MiniPlayer.rounded(g,cx-3,cy-7,6,10,ink);
+                g.fill(cx-6,cy+1,cx-4,cy+4,ink); g.fill(cx+4,cy+1,cx+6,cy+4,ink);
+                g.fill(cx-4,cy+4,cx+4,cy+6,ink); g.fill(cx-1,cy+6,cx+1,cy+9,ink);
+                if(icon.endsWith("off")) for(int i=0;i<13;i++) g.fill(cx-6+i,cy+6-i,cx-4+i,cy+8-i,0xffff6b6b);
+            } else if (icon.startsWith("headphones-")) {
+                int ink=fade(0xFFF2F3F8,ap);
+                g.fill(cx-5,cy-6,cx+5,cy-4,ink); g.fill(cx-7,cy-4,cx-5,cy+5,ink); g.fill(cx+5,cy-4,cx+7,cy+5,ink);
+                g.fill(cx-6,cy+1,cx-3,cy+6,ink); g.fill(cx+3,cy+1,cx+6,cy+6,ink);
+                if(icon.endsWith("off")) for(int i=0;i<13;i++) g.fill(cx-6+i,cy+6-i,cx-4+i,cy+8-i,0xffff6b6b);
             } else if (icon.equals("play")) {
                 for (int i=0;i<7;i++) g.fill(cx-4+i,cy-(6-i),cx-3+i,cy+(6-i)+1,0xFFF2F3F8);
             } else g.centeredText(font, getMessage(), cx, getY()+(getHeight()-8)/2, fade(0xFFF2F3F8,ap));
@@ -433,7 +459,7 @@ public class SoundpadScreen extends Screen {
     private class ContextBackground extends AbstractWidget {
         ContextBackground(int x,int y,int w,int h) { super(x,y,w,h,Component.empty()); active=false; }
         @Override protected void extractWidgetRenderState(GuiGraphicsExtractor g,int x,int y,float delta) {
-            g.fill(getX(),getY(),getRight(),getBottom(),fade(surface(0xff151a22,0.20f),groupProgress(1)));
+            MiniPlayer.rounded(g,getX(),getY(),getWidth(),getHeight(),fade(surface(0xff151a22,0.20f),groupProgress(1)));
             g.fill(getX(),getY(),getRight(),getY()+2,fade(accentColor(),groupProgress(1)));
         }
         @Override protected void updateWidgetNarration(NarrationElementOutput output) {}
@@ -468,8 +494,8 @@ public class SoundpadScreen extends Screen {
             int group=animationGroups.getOrDefault(this,0); float ap=groupProgress(group);
             g.fill(panelX,panelY,panelX+panelWidth,panelY+panelHeight,fade(0xB0000000,ap));
             g.pose().pushMatrix(); if(group==2) g.pose().translate(0,(1f-ap)*10f);
-            g.fill(getX()-2,getY()-2,getRight()+2,getBottom()+2,fade(accentColor(),ap));
-            g.fill(getX(),getY(),getRight(),getBottom(),fade(headerColor(),ap));
+            MiniPlayer.rounded(g,getX()-2,getY()-2,getWidth()+4,getHeight()+4,fade(accentColor(),ap));
+            MiniPlayer.rounded(g,getX(),getY(),getWidth(),getHeight(),fade(headerColor(),ap));
             g.pose().popMatrix();
         }
         @Override protected void updateWidgetNarration(NarrationElementOutput output) {}

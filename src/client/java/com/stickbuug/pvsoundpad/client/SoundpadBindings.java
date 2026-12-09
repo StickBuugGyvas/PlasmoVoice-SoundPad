@@ -40,9 +40,10 @@ public final class SoundpadBindings {
         keys.values().removeIf(value -> value == code);
         keys.put(target, code); save();
     }
-    private void play(String filename) {
+    private void play(String filename) { play(filename, false); }
+    private void play(String filename, boolean manual) {
         if (filename == null || filename.contains("/") || filename.contains("\\")) return;
-        SoundpadAddon.getAudioPlayer().playFile(new File(Minecraft.getInstance().gameDirectory, "config/pvsoundpad/sounds/" + filename));
+        SoundpadAddon.getAudioPlayer().playFile(new File(Minecraft.getInstance().gameDirectory, "config/pvsoundpad/sounds/" + filename), manual);
     }
     private void trigger(String action) { play(actions.get(action)); }
     public void onBlockBroken(net.minecraft.world.level.block.state.BlockState state, net.minecraft.world.item.ItemStack tool) {
@@ -80,7 +81,7 @@ public final class SoundpadBindings {
                     else if (target.equals("@pause")) player.togglePause();
                     else if (target.equals("@stop")) player.stop();
                     else if (target.equals("@restart")) player.seekTo(0);
-                    else if (target.startsWith("track:")) play(target.substring(6));
+                    else if (target.startsWith("track:")) play(target.substring(6), true);
                 }
             }
         }

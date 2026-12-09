@@ -21,6 +21,7 @@ public class PlasmoVoiceSoundPadClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		PlasmoVoiceClient.getAddonsLoader().load(new SoundpadAddon());
+        MiniPlayer.initialize();
         net.fabricmc.fabric.api.event.player.AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
             if (player == Minecraft.getInstance().player && hand == net.minecraft.world.InteractionHand.MAIN_HAND && !player.isSpectator()) {
                 SoundpadBindings.get().onBlockBroken(world.getBlockState(pos), player.getMainHandItem());

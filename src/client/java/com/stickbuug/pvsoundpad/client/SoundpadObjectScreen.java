@@ -26,6 +26,8 @@ public final class SoundpadObjectScreen extends Screen {
     private boolean placement;
     private int page;
     private EditBox search;
+    private boolean restoreSearchFocus;
+    private int totalPages=1;
     public SoundpadObjectScreen(SoundpadScreen parent, File track, boolean tools) {
         super(Component.literal(tools ? (parent.isRussian()?"Инструменты":"Tools") : (parent.isRussian()?"Блоки":"Blocks")));
         this.parent=parent; this.track=track; this.tools=tools; this.russian=parent.isRussian();
@@ -51,16 +53,17 @@ public final class SoundpadObjectScreen extends Screen {
     }
     @Override protected void init() {
         super.init(); clearWidgets(); int x=width/2-155, y=height/2-110;
-        search=addRenderableWidget(new EditBox(font,x,y,214,20,Component.literal(tr("Search", "Поиск"))));
+        search=addRenderableWidget(new EditBox(font,x,y,270,20,Component.literal(tr("Search", "Поиск"))));
         search.setMaxLength(100); search.setValue(query);
-        addRenderableWidget(Button.builder(Component.literal(tr("Search", "Поиск")), b -> { query=search.getValue().trim(); page=0; rebuildWidgets(); }).bounds(x+218,y,92,20).build());
+        if (restoreSearchFocus) { setInitialFocus(search); search.moveCursorToEnd(false); restoreSearchFocus=false; }
+        addRenderableWidget(SoundpadUi.button(Component.literal("×"), b -> { query=""; page=0; restoreSearchFocus=true; rebuildWidgets(); }).bounds(x+274,y,36,20).build());
         if (!tools) {
-            addRenderableWidget(Button.builder(Component.literal(tr("On break", "При ломании") + (!placement ? " ✓" : "")), b -> { placement=false; page=0; rebuildWidgets(); }).bounds(x,y+24,153,20).build());
-            addRenderableWidget(Button.builder(Component.literal(tr("On placement", "При установке блока") + (placement ? " ✓" : "")), b -> { placement=true; page=0; rebuildWidgets(); }).bounds(x+157,y+24,153,20).build());
+            addRenderableWidget(SoundpadUi.button(Component.literal(tr("On break", "При ломании") + (!placement ? " ✓" : "")), b -> { placement=false; page=0; rebuildWidgets(); }).bounds(x,y+24,153,20).build());
+            addRenderableWidget(SoundpadUi.button(Component.literal(tr("On placement", "При установке блока") + (placement ? " ✓" : "")), b -> { placement=true; page=0; rebuildWidgets(); }).bounds(x+157,y+24,153,20).build());
         }
         int shift=tools?0:24;
         boolean all=track.getName().equals(SoundpadBindings.get().actions.get(key("*")));
-        addRenderableWidget(Button.builder(Component.literal((tools?tr("All tools","Все инструменты"):tr("All blocks","Все блоки"))+(all?" [ON]":"")), b -> toggle("*")).bounds(x,y+25+shift,310,20).build());
+        addRenderableWidget(SoundpadUi.button(Component.literal((tools?tr("All tools","Все инструменты"):tr("All blocks","Все блоки"))+(all?" [ON]":"")), b -> toggle("*")).bounds(x,y+25+shift,310,20).build());
         List<Choice> list=new ArrayList<>(); String filter=query.toLowerCase(Locale.ROOT);
         if(tools) {
             for(var item:BuiltInRegistries.ITEM) {
@@ -75,19 +78,26 @@ public final class SoundpadObjectScreen extends Screen {
             }
         }
         list.sort(Comparator.comparing(Choice::name,String.CASE_INSENSITIVE_ORDER));
-        int pages=Math.max(1,(list.size()+5)/6); page=Math.min(page,pages-1);
+        int pages=Math.max(1,(list.size()+5)/6); totalPages=pages; page=Math.min(page,pages-1);
         for(int i=page*6;i<Math.min(list.size(),page*6+6);i++) {
             Choice choice=list.get(i); boolean selected=track.getName().equals(SoundpadBindings.get().actions.get(key(choice.id())));
             String label=(selected?"✓ ":"")+choice.name(); while(font.width(label)>295 && label.length()>1) label=label.substring(0,label.length()-1);
             int yy=y+49+shift+(i-page*6)*21;
-            addRenderableWidget(Button.builder(Component.literal(label),b -> toggle(choice.id())).bounds(x,yy,310,19).build());
+            addRenderableWidget(SoundpadUi.button(Component.literal(label),b -> toggle(choice.id())).bounds(x,yy,310,19).build());
         }
-        addRenderableWidget(Button.builder(Component.literal("<"),b -> { page=Math.max(0,page-1); rebuildWidgets(); }).bounds(x,y+177+shift,40,20).build());
-        addRenderableWidget(Button.builder(Component.literal(">"),b -> { page++; rebuildWidgets(); }).bounds(x+44,y+177+shift,40,20).build());
-        addRenderableWidget(Button.builder(Component.literal(tr("Back", "Назад")),b -> onClose()).bounds(x+190,y+177+shift,120,20).build());
+        addRenderableWidget(SoundpadUi.button(Component.literal("<"),b -> { page=Math.max(0,page-1); rebuildWidgets(); }).bounds(x,y+177+shift,40,20).build());
+        addRenderableWidget(SoundpadUi.button(Component.literal(">"),b -> { page++; rebuildWidgets(); }).bounds(x+44,y+177+shift,40,20).build());
+        addRenderableWidget(SoundpadUi.button(Component.literal(tr("Back", "Назад")),b -> onClose()).bounds(x+190,y+177+shift,120,20).build());
+    }
+    @Override public void tick() {
+        super.tick();
+        if (search != null && !search.getValue().equals(query)) {
+            query=search.getValue(); page=0; restoreSearchFocus=true; rebuildWidgets();
+        }
     }
     @Override public void extractRenderState(GuiGraphicsExtractor g,int mx,int my,float delta) {
-        g.fill(0,0,width,height,0xd0101219); g.centeredText(font,title,width/2,height/2-127,0xffffffff);
+        SoundpadUi.panel(g,width/2-175,height/2-142,350,tools?252:276); g.centeredText(font,title,width/2,height/2-127,0xffffffff);
+        g.centeredText(font,Component.literal((page+1)+" / "+totalPages),width/2,height/2+74+(tools?0:24),0xffaeb8c7);
         super.extractRenderState(g,mx,my,delta);
     }
     @Override public void onClose() { Minecraft.getInstance().gui.setScreen(parent); }
